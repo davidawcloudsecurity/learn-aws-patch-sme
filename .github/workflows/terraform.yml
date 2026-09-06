@@ -1,0 +1,86 @@
+# This is a basic workflow to help you get started with Actions
+name: learn-aws-patch-manager-destroy
+
+on:
+  workflow_dispatch:
+
+env:
+  AWS_REGION : "us-east-1" #Change to reflect your Region
+
+# Permission can be added at job level or workflow level    
+permissions:
+      id-token: write   # This is required for requesting the JWT
+      contents: write    # This is required for actions/checkout
+jobs:
+  Destroy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Git clone the repository
+        uses: actions/checkout@v3
+      - name: configure aws credentials
+        uses: aws-actions/configure-aws-credentials@v1.7.0
+        with:
+          # role-to-assume: arn:aws:iam::762595429056:role/GithubActions #change to reflect your IAM role’s ARN
+          role-to-assume: arn:aws:iam::421041021814:role/GithubActions #change to reflect your IAM role’s ARN
+          role-session-name: GitHub_to_AWS_via_FederatedOIDC
+          aws-region: ${{ env.AWS_REGION }}
+      # Hello from AWS: WhoAmI
+      - name: Sts GetCallerIdentity
+        run: |
+          aws sts get-caller-identity
+          
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v1
+        
+      - name: Initialize, validate, format Terraform
+        run: |
+          ls -lah
+          pwd
+          ls -lah state
+          mv state/terraform.tfstate ./terraform.tfstate
+          ls -lah
+          echo "Terraform init"
+          echo ""
+          terraform init
+          terraform validate
+          terraform fmt
+        working-directory: infra_terraform        
+      
+      - name: Terraform Plan
+        run: # terraform plan
+        working-directory: infra_terraform
+
+      - name: Terraform State
+        run: terraform state list
+        working-directory: infra_terraform
+      
+      - name: Terraform Destroy Targeted Resources
+        run: |
+          terraform destroy -refresh=false -auto-approve -input=false
+          # terraform destroy -auto-approve -input=false
+          if [ -n "$(aws iam list-roles --query 'Roles[*].RoleName' | grep AmazonSSMManagedInstanceRole | sed 's/[",]//g')" ]; then
+            aws iam delete-role --role-name "$(aws iam list-roles --query 'Roles[*].RoleName' | grep AmazonSSMManagedInstanceRole | sed 's/[",]//g')"
+          fi
+          if [ -n "$(aws iam list-instance-profiles --query InstanceProfiles[*].InstanceProfileName | grep AmazonSSMManagedInstanceProfile | sed 's/[",]//g')" ]; then
+            aws iam delete-instance-profile --instance-profile-name "$(aws iam list-instance-profiles --query InstanceProfiles[*].InstanceProfileName | grep AmazonSSMManagedInstanceProfile | sed 's/[",]//g')"
+          fi          
+        working-directory: infra_terraform
+
+      - name: Clean tfstate and Git
+        run: |
+          echo "" > state/terraform.tfstate
+          mv terraform.tfstate state                    
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git remote set-url origin https://x-access-token:${{ secrets.PAT }}@github.com/davidawcloudsecurity/learn-aws-patch-manager.git                   
+          git fetch origin aws/destroy/main
+          git checkout aws/destroy/main
+          git merge origin/aws/destroy/main
+          # Get the latest commit hash
+          COMMIT_HASH=$(git rev-parse --short HEAD)
+          git add state
+          git commit -m "clean-${COMMIT_HASH}"    
+          git push -u origin          
+          pwd
+        working-directory: infra_terraform
+          
