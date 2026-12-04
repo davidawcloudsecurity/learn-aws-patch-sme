@@ -51,7 +51,7 @@ jobs:
                   echo "Found existing state, copying to working directory..."
                   cp state/terraform.tfstate ./terraform.tfstate
               fi
-              git checkout feat/asg
+              git checkout "$GITHUB_REF_NAME"
           fi
           
           terraform init
@@ -73,29 +73,19 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git remote set-url origin https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/davidawcloudsecurity/learn-aws-patch-sme.git                   
-          # Get the latest commit hash
-          COMMIT_HASH=$(git rev-parse --short HEAD)          
-          
-          # Fetch the latest changes from the remote 'destroy/main' branch
-          git status
-          echo "git fetch"
+          SRC_SHA=$(git rev-parse --short HEAD)
+          ROOT=$(git rev-parse --show-toplevel)
           git fetch origin destroy/main
-          git add main.tf
-          git commit -m "random-${COMMIT_HASH}" --allow-empty
-          cp main.tf main.tf.origin
-          git stash
-          echo "git checkout"
-          git checkout destroy/main
-          echo "git merge"
-          git merge origin/destroy/main
-          mv main.tf.origin main.tf
-          if [ -f terraform.tfstate ]; then
-            mv terraform.tfstate state/
-            git add state
-          fi
-          git add main.tf
-          git commit -m "random-${COMMIT_HASH}" --allow-empty
-          # Push the changes to the 'destroy/main' branch
+          git worktree add -B destroy/main /tmp/destroy origin/destroy/main
+          mkdir -p /tmp/destroy/infra_terraform/state
+          # Copy this branch's terraform code, not state, caches or .github
+          rsync -a --delete \
+            --exclude 'state/' --exclude '.terraform/' --exclude 'terraform.tfstate*' \
+            "$ROOT/infra_terraform/" /tmp/destroy/infra_terraform/
+          [ -f terraform.tfstate ] && cp terraform.tfstate /tmp/destroy/infra_terraform/state/
+          cd /tmp/destroy
+          git add infra_terraform
+          git commit -m "sync ${GITHUB_REF_NAME}@${SRC_SHA}" || echo "nothing to commit"
           git push origin destroy/main
         working-directory: infra_terraform
 
