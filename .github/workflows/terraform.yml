@@ -16,6 +16,8 @@ jobs:
   AssumeRoleAndCallIdentity:
     runs-on: ubuntu-latest
     steps:
+      - run: |
+          echo "ref=${{ github.ref }} event=${{ github.event_name }}"
       - name: Git clone the repository
         uses: actions/checkout@v3  
       - name: configure aws credentials
