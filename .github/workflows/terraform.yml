@@ -5,8 +5,7 @@ name: learn-aws-patch-sme
 on:
   workflow_dispatch:
 
-env:
-  
+env:  
   AWS_REGION : "us-east-1" #Change to reflect your Region  
 
 # Permission can be added at job level or workflow level    
