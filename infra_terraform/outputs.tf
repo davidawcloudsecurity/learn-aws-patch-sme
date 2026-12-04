@@ -1,13 +1,13 @@
 output "aws_vpc_main" {
-  value = var.create_vpc ? aws_vpc.demo_main_vpc[0].id : null
+  value = var.create_vpc ? aws_vpc.main[0].id : null
 }
 
 output "aws_subnet_public" {
-  value = var.create_vpc ? aws_subnet.public_subnet_01[0].id : null
+  value = var.create_vpc ? aws_subnet.public[0].id : null
 }
 
 output "aws_subnet_private" {
-  value = var.create_vpc ? aws_subnet.private_subnet_01[0].id : null
+  value = var.create_vpc ? aws_subnet.private[0].id : null
 }
 
 output "wsus_server_public_ip" {

@@ -76,12 +76,22 @@ data "aws_security_group" "existing_windows_sg" {
   vpc_id = data.aws_vpc.existing_vpc[0].id
 }
 
-# Security Group for Windows instances
+data "aws_subnets" "existing_public" {
+  count = var.create_vpc ? 0 : 1
+  filter {
+    name   = "vpc-id"
+    values = [data.aws_vpc.existing_vpc[0].id]
+  }
+  filter {
+    name   = "tag:Name"
+    values = ["${var.project_tag}-public-*"]
+  }
+}# Security Group for Windows instances
 resource "aws_security_group" "windows_sg" {
   count       = var.enable_windows_instances ? 1 : 0
   name        = "windows-instances-sg"
   description = "Security group for Windows EC2 instances"
-  vpc_id      = var.create_vpc ? aws_vpc.demo_main_vpc[0].id : data.aws_vpc.existing_vpc[0].id
+  vpc_id      = var.create_vpc ? aws_vpc.main[0].id : data.aws_vpc.existing_vpc[0].id
   
   ingress {
     from_port   = 3389
@@ -114,7 +124,7 @@ resource "aws_instance" "wsus_server_2019" {
   count                      = var.enable_windows_instances ? 1 : 0
   ami                        = data.aws_ami.wsus_windows_2019[0].id
   instance_type              = "t3.medium"
-  subnet_id                  = var.create_vpc ? aws_subnet.public_subnet_01[0].id : data.aws_subnets.existing_public[0].ids[0]
+  subnet_id                  = var.create_vpc ? aws_subnet.public[0].id : data.aws_subnets.existing_public[0].ids[0]
   vpc_security_group_ids     = [aws_security_group.windows_sg[0].id]
   associate_public_ip_address = true
   iam_instance_profile       = local.ssm_instance_profile
@@ -180,7 +190,7 @@ resource "aws_instance" "windows_client_2016" {
   count                      = var.enable_windows_instances ? 1 : 0
   ami                        = "ami-0d8940f0876d45867" # "ami-02f5c360d1593d538" windows 2016
   instance_type              = "t3.small"
-  subnet_id                  = var.create_vpc ? aws_subnet.public_subnet_01[0].id : data.aws_subnets.existing_public[0].ids[0]
+  subnet_id                  = var.create_vpc ? aws_subnet.public[0].id : data.aws_subnets.existing_public[0].ids[0]
   vpc_security_group_ids     = [aws_security_group.windows_sg[0].id]
   associate_public_ip_address = true
   iam_instance_profile       = local.ssm_instance_profile
