@@ -6,7 +6,7 @@ variable "enable_windows_instances" {
 }
 
 # Data source for Windows Server AMIs
-data "aws_ami" "windows_2019" {
+data "aws_ami" "wsus_windows_2019" {
   count       = var.enable_windows_instances ? 1 : 0
   most_recent = true
   owners      = ["amazon"]
@@ -112,7 +112,7 @@ resource "aws_security_group" "windows_sg" {
 # Windows Server 2019 - WSUS Server
 resource "aws_instance" "wsus_server_2019" {
   count                      = var.enable_windows_instances ? 1 : 0
-  ami                        = data.aws_ami.windows_2019[0].id
+  ami                        = data.aws_ami.wsus_windows_2019[0].id
   instance_type              = "t3.medium"
   subnet_id                  = var.create_vpc ? aws_subnet.public_subnet_01[0].id : data.aws_subnets.existing_public[0].ids[0]
   vpc_security_group_ids     = [aws_security_group.windows_sg[0].id]
