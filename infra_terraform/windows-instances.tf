@@ -175,6 +175,14 @@ resource "aws_instance" "wsus_server_2019" {
   }
 }
 
+# Private hosted zone for the WSUS DNS name
+resource "aws_route53_zone" "private" {
+  count = var.enable_windows_instances ? 1 : 0
+  name  = "davidawcloudsecurity.com"
+  vpc {
+    vpc_id = local.vpc_id
+  }
+}
 # DNS record for WSUS server
 resource "aws_route53_record" "wsus" {
   count   = var.enable_windows_instances ? 1 : 0
