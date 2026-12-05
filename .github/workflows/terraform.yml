@@ -60,6 +60,13 @@ jobs:
           terraform init
           terraform fmt
           terraform validate
+        working-directory: infra_terraform
+      # Remove fixed-name resources left behind by earlier failed runs (skips anything in state)
+      - name: Clean up orphaned resources
+        run: bash ../.github/scripts/cleanup-orphans.sh
+        working-directory: infra_terraform
+      - name: Terraform Apply
+        run: |
           terraform plan
           echo "Checking existing resources..."
           if aws iam get-role --role-name learn-tf-aws-vpc-ssm-role >/dev/null 2>&1; then
@@ -95,7 +102,9 @@ jobs:
       - name: Terraform Destroy on Failure
         if: failure()
         run: |
-          terraform destroy -auto-approve -input=false
+          terraform destroy -auto-approve -input=false || echo "terraform destroy failed, continuing with cleanup"
+          # State is now empty, so this removes any fixed-name resources destroy missed
+          bash ../.github/scripts/cleanup-orphans.sh
           echo "Check if learn-tf-aws-vpc-ssm-role exists"
           if [ -n "$(aws iam list-roles --query 'Roles[*].RoleName' | grep learn-tf-aws-vpc-ssm-role | sed 's/[",]//g')" ]; then
               ROLE_NAME="learn-tf-aws-vpc-ssm-role"
