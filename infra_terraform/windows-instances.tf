@@ -52,7 +52,7 @@ resource "aws_iam_role_policy_attachment" "ssm_managed_instance_core" {
 }
 
 resource "aws_iam_instance_profile" "ssm_profile" {
-  name  = "${var.project_tag}-ssm-profile"
+  name  = "customer-${var.project_tag}-ssm-profile"
   role  = aws_iam_role.ssm_role.name
 }
 
