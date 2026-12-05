@@ -131,7 +131,7 @@ resource "aws_vpc_dhcp_options_association" "ad_dns" {
 # ============================================================
 
 resource "aws_iam_role" "ec2_ssm_ad" {
-  name = "${var.project_tag}-ec2-ssm-ad-role"
+  name = "customer-${var.project_tag}-ec2-ssm-ad-role"
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
