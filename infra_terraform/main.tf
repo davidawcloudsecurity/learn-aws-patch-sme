@@ -156,7 +156,7 @@ resource "aws_iam_role_policy_attachment" "ssm_directory" {
 }
 
 resource "aws_iam_instance_profile" "ec2_ssm_ad" {
-  name = "${var.project_tag}-ec2-ssm-ad-profile"
+  name = "customer-${var.project_tag}-ec2-ssm-ad-profile"
   role = aws_iam_role.ec2_ssm_ad.name
 }
 
@@ -956,7 +956,7 @@ resource "aws_iam_role_policy_attachment" "ssm_core_linux" {
 
 resource "aws_iam_instance_profile" "ec2_ssm_linux" {
   count = var.enable_ubuntu_instances ? 1 : 0
-  name  = "${var.project_tag}-ec2-ssm-linux-profile"
+  name  = "customer-${var.project_tag}-ec2-ssm-linux-profile"
   role  = aws_iam_role.ec2_ssm_linux[0].name
 }
 
