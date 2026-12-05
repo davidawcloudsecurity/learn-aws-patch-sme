@@ -22,3 +22,6 @@ asg_max_size          = 4
 patch_schedule        = "cron(0 2 ? * SUN *)"
 patch_window_duration = 3
 patch_window_cutoff   = 1
+# Optional standalone instances
+enable_rhel_instances   = false
+enable_ubuntu_instances = false

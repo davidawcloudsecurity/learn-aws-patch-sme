@@ -17,7 +17,7 @@ resource "aws_vpc" "main" {
 locals {
   vpc_id       = var.create_vpc ? aws_vpc.main[0].id : data.aws_vpc.existing[0].id
   ami_id       = var.custom_ami_id != "" ? var.custom_ami_id : data.aws_ami.windows_2019[0].id
-  linux_ami_id = var.custom_linux_ami_id != "" ? var.custom_linux_ami_id : data.aws_ami.ubuntu_2204.id
+  linux_ami_id = var.custom_linux_ami_id != "" ? var.custom_linux_ami_id : one(data.aws_ami.ubuntu_2204[*].id)
 }
 
 data "aws_vpc" "existing" {
@@ -828,6 +828,7 @@ resource "aws_autoscaling_attachment" "alb" {
 # ============================================================
 
 data "aws_ami" "ubuntu_2204" {
+  count       = var.enable_ubuntu_instances ? 1 : 0
   most_recent = true
   owners      = ["099720109477"]
 
@@ -846,6 +847,7 @@ data "aws_ami" "ubuntu_2204" {
 # ============================================================
 
 resource "aws_security_group" "linux_ubuntu" {
+  count       = var.enable_ubuntu_instances ? 1 : 0
   name        = "${var.project_tag}-linux-ubuntu-sg"
   description = "Linux Ubuntu standalone instance: SSM patching"
   vpc_id      = local.vpc_id
@@ -931,7 +933,8 @@ resource "aws_iam_role_policy" "lambda_asg_access" {
 # ============================================================
 
 resource "aws_iam_role" "ec2_ssm_linux" {
-  name = "${var.project_tag}-ec2-ssm-linux-role"
+  count = var.enable_ubuntu_instances ? 1 : 0
+  name  = "${var.project_tag}-ec2-ssm-linux-role"
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
@@ -946,13 +949,15 @@ resource "aws_iam_role" "ec2_ssm_linux" {
 }
 
 resource "aws_iam_role_policy_attachment" "ssm_core_linux" {
-  role       = aws_iam_role.ec2_ssm_linux.name
+  count      = var.enable_ubuntu_instances ? 1 : 0
+  role       = aws_iam_role.ec2_ssm_linux[0].name
   policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
 }
 
 resource "aws_iam_instance_profile" "ec2_ssm_linux" {
-  name = "${var.project_tag}-ec2-ssm-linux-profile"
-  role = aws_iam_role.ec2_ssm_linux.name
+  count = var.enable_ubuntu_instances ? 1 : 0
+  name  = "${var.project_tag}-ec2-ssm-linux-profile"
+  role  = aws_iam_role.ec2_ssm_linux[0].name
 }
 
 # ============================================================
@@ -960,11 +965,12 @@ resource "aws_iam_instance_profile" "ec2_ssm_linux" {
 # ============================================================
 
 resource "aws_instance" "linux_ubuntu" {
+  count                  = var.enable_ubuntu_instances ? 1 : 0
   ami                    = "ami-02fd066b86800f60c"
   instance_type          = var.linux_instance_type
   subnet_id              = aws_subnet.private[0].id
-  vpc_security_group_ids = [aws_security_group.linux_ubuntu.id]
-  iam_instance_profile   = aws_iam_instance_profile.ec2_ssm_linux.name
+  vpc_security_group_ids = [aws_security_group.linux_ubuntu[0].id]
+  iam_instance_profile   = aws_iam_instance_profile.ec2_ssm_linux[0].name
 
   metadata_options {
     http_endpoint               = "enabled"
@@ -987,6 +993,7 @@ resource "aws_instance" "linux_ubuntu" {
 # ============================================================
 
 resource "aws_ssm_patch_baseline" "ubuntu" {
+  count            = var.enable_ubuntu_instances ? 1 : 0
   name             = "${var.project_tag}-ubuntu-baseline"
   operating_system = "UBUNTU"
 
@@ -1014,7 +1021,8 @@ resource "aws_ssm_patch_baseline" "ubuntu" {
 }
 
 resource "aws_ssm_patch_group" "ubuntu" {
-  baseline_id = aws_ssm_patch_baseline.ubuntu.id
+  count       = var.enable_ubuntu_instances ? 1 : 0
+  baseline_id = aws_ssm_patch_baseline.ubuntu[0].id
   patch_group = "Linux-Production"
 }
 
@@ -1023,6 +1031,7 @@ resource "aws_ssm_patch_group" "ubuntu" {
 # ============================================================
 
 resource "aws_ssm_maintenance_window_target" "patch_linux" {
+  count         = var.enable_ubuntu_instances ? 1 : 0
   window_id     = aws_ssm_maintenance_window.patch.id
   name          = "${var.project_tag}-patch-targets-linux"
   resource_type = "INSTANCE"
@@ -1034,6 +1043,7 @@ resource "aws_ssm_maintenance_window_target" "patch_linux" {
 }
 
 resource "aws_ssm_maintenance_window_task" "patch_linux" {
+  count           = var.enable_ubuntu_instances ? 1 : 0
   window_id       = aws_ssm_maintenance_window.patch.id
   name            = "${var.project_tag}-run-patch-baseline-linux"
   task_type       = "RUN_COMMAND"
@@ -1044,7 +1054,7 @@ resource "aws_ssm_maintenance_window_task" "patch_linux" {
 
   targets {
     key    = "WindowTargetIds"
-    values = [aws_ssm_maintenance_window_target.patch_linux.id]
+    values = [aws_ssm_maintenance_window_target.patch_linux[0].id]
   }
 
   task_invocation_parameters {
@@ -1213,15 +1223,15 @@ output "alb_target_group_arn" {
 
 output "linux_ubuntu_instance_id" {
   description = "Linux Ubuntu standalone instance ID"
-  value       = aws_instance.linux_ubuntu.id
+  value       = one(aws_instance.linux_ubuntu[*].id)
 }
 
 output "linux_ubuntu_private_ip" {
   description = "Linux Ubuntu private IP"
-  value       = aws_instance.linux_ubuntu.private_ip
+  value       = one(aws_instance.linux_ubuntu[*].private_ip)
 }
 
 output "ubuntu_patch_baseline_id" {
   description = "SSM Patch Baseline ID (Ubuntu)"
-  value       = aws_ssm_patch_baseline.ubuntu.id
+  value       = one(aws_ssm_patch_baseline.ubuntu[*].id)
 }
