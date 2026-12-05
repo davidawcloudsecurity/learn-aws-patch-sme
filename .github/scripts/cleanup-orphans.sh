@@ -120,16 +120,16 @@ delete_target_group        aws_lb_target_group.windows               "${PROJECT}
 
 delete_ssm_document        aws_ssm_document.ad_join                  "${PROJECT}-ad-domain-join"
 delete_maintenance_windows aws_ssm_maintenance_window.patch          "${PROJECT}-patch-window"
-deregister_patch_group     aws_ssm_patch_group.ubuntu                "Linux-Production"
+deregister_patch_group     'aws_ssm_patch_group.ubuntu[0]'             "Linux-Production"
 deregister_patch_group     aws_ssm_patch_group.windows               "Windows-Production"
-delete_patch_baselines     aws_ssm_patch_baseline.ubuntu             "${PROJECT}-ubuntu-baseline"
+delete_patch_baselines     'aws_ssm_patch_baseline.ubuntu[0]'          "${PROJECT}-ubuntu-baseline"
 delete_patch_baselines     aws_ssm_patch_baseline.windows            "${PROJECT}-windows-baseline"
 
 delete_instance_profile    aws_iam_instance_profile.ec2_ssm_ad       "${PROJECT}-ec2-ssm-ad-profile"
-delete_instance_profile    aws_iam_instance_profile.ec2_ssm_linux    "${PROJECT}-ec2-ssm-linux-profile"
+delete_instance_profile    'aws_iam_instance_profile.ec2_ssm_linux[0]' "${PROJECT}-ec2-ssm-linux-profile"
 delete_instance_profile    aws_iam_instance_profile.ssm_profile      "${PROJECT}-ssm-profile"
 delete_role                aws_iam_role.ec2_ssm_ad                   "${PROJECT}-ec2-ssm-ad-role"
-delete_role                aws_iam_role.ec2_ssm_linux                "${PROJECT}-ec2-ssm-linux-role"
+delete_role                'aws_iam_role.ec2_ssm_linux[0]'             "${PROJECT}-ec2-ssm-linux-role"
 delete_role                aws_iam_role.ssm_role                     "${PROJECT}-ssm-role"
 delete_role                aws_iam_role.asg_state_change_lambda      "customer-asg-state-change-lambda-role"
 

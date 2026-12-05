@@ -118,6 +118,12 @@ variable "asg_max_size" {
 # Linux Ubuntu Standalone
 # ============================================================
 
+variable "enable_ubuntu_instances" {
+  description = "Create the standalone Ubuntu instance and its SG, IAM role, patch baseline and maintenance window target/task"
+  type        = bool
+  default     = false
+}
+
 variable "linux_instance_type" {
   description = "Instance type for the Linux Ubuntu standalone instance"
   type        = string
