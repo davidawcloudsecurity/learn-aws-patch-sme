@@ -66,6 +66,7 @@ jobs:
         run: bash ../.github/scripts/cleanup-orphans.sh
         working-directory: infra_terraform
       - name: Terraform Apply
+        id: apply
         run: |
           terraform plan
           echo "Checking existing resources..."
@@ -99,46 +100,23 @@ jobs:
           git push origin destroy/main
         working-directory: infra_terraform
 
+      # Only tear down when apply itself failed, not when e.g. the git push step fails
       - name: Terraform Destroy on Failure
-        if: failure()
+        if: failure() && steps.apply.outcome == 'failure'
         run: |
           terraform destroy -auto-approve -input=false || echo "terraform destroy failed, continuing with cleanup"
-          # State is now empty, so this removes any fixed-name resources destroy missed
+          # Removes fixed-name resources that destroy missed or that were never in state
           bash ../.github/scripts/cleanup-orphans.sh
-          echo "Check if learn-tf-aws-vpc-ssm-role exists"
-          if [ -n "$(aws iam list-roles --query 'Roles[*].RoleName' | grep learn-tf-aws-vpc-ssm-role | sed 's/[",]//g')" ]; then
-              ROLE_NAME="learn-tf-aws-vpc-ssm-role"
-              INSTANCE_PROFILE_NAME="learn-tf-aws-vpc-ssm-profile"
-              
-              echo "Removing role from instance profile first..."
-              # Remove role from instance profile
-              aws iam remove-role-from-instance-profile --instance-profile-name "$INSTANCE_PROFILE_NAME" --role-name "$ROLE_NAME" 2>/dev/null || echo "Role not in instance profile or doesn't exist"
-              
-              echo "Deleting instance profile: $INSTANCE_PROFILE_NAME"
-              aws iam delete-instance-profile --instance-profile-name "$INSTANCE_PROFILE_NAME" 2>/dev/null || echo "Instance profile doesn't exist"
-              
-              echo "Detaching managed policies from role: $ROLE_NAME"
-              # Detach AWS managed policies
-              aws iam detach-role-policy --role-name "$ROLE_NAME" --policy-arn "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore" 2>/dev/null || echo "Policy already detached or doesn't exist"
-              
-              echo "Detaching inline policies from role: $ROLE_NAME"
-              # List and delete inline policies
-              INLINE_POLICIES=$(aws iam list-role-policies --role-name "$ROLE_NAME" --query 'PolicyNames' --output text)
-              for POLICY in $INLINE_POLICIES; do
-                  if [ "$POLICY" != "None" ] && [ -n "$POLICY" ]; then
-                      aws iam delete-role-policy --role-name "$ROLE_NAME" --policy-name "$POLICY"
-                      echo "Deleted inline policy: $POLICY"
-                  fi
-              done
-              
-              echo "Deleting role: $ROLE_NAME"
-              aws iam delete-role --role-name "$ROLE_NAME"
-              echo "Role deleted successfully"
-          else
-              echo "Role learn-tf-aws-vpc-ssm-role does not exist"
-          fi
-          echo "Check if learn-tf-aws-vpc-ssm-profile exist"
-          if [ -n "$(aws iam list-instance-profiles --query InstanceProfiles[*].InstanceProfileName | grep learn-tf-aws-vpc-ssm-profile | sed 's/[",]//g')" ]; then
-            aws iam delete-instance-profile --instance-profile-name $(aws iam list-instance-profiles --query InstanceProfiles[*].InstanceProfileName | grep learn-tf-aws-vpc-ssm-profile | sed 's/[",]//g')
-          fi
+          # Save the post-destroy state so the next run doesn't load stale state from destroy/main
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git remote set-url origin https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/davidawcloudsecurity/learn-aws-patch-sme.git
+          git fetch origin destroy/main
+          git worktree add -B destroy/main /tmp/destroy origin/destroy/main
+          mkdir -p /tmp/destroy/infra_terraform/state
+          [ -f terraform.tfstate ] && cp terraform.tfstate /tmp/destroy/infra_terraform/state/
+          cd /tmp/destroy
+          git add infra_terraform/state
+          git commit -m "destroy after failed apply on ${GITHUB_REF_NAME}@$(git -C "$GITHUB_WORKSPACE" rev-parse --short HEAD)" || echo "nothing to commit"
+          git push origin destroy/main
         working-directory: infra_terraform
