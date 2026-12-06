@@ -139,6 +139,22 @@ variable "custom_linux_ami_id" {
 }
 
 # ============================================================
+# CloudFormation stack that owns the Windows ASG
+# ============================================================
+
+variable "asg_cfn_stack_name" {
+  description = "CloudFormation stack the Lambda role (LambdaAssumeRole) may update"
+  type        = string
+  default     = "SR-poc"
+}
+
+variable "cfn_template_bucket" {
+  description = "S3 bucket holding the CloudFormation template for AWS-UpdateCloudFormationStack. Empty = no S3 read."
+  type        = string
+  default     = ""
+}
+
+# ============================================================
 # SSM Patch Manager
 # ============================================================
 
