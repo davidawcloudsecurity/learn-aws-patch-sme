@@ -6,7 +6,7 @@
 set -uo pipefail
 
 PROJECT=$(sed -nE 's/^[[:space:]]*project_tag[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' terraform.tfvars 2>/dev/null | head -1)
-PROJECT=${PROJECT:-learn-patch-asg-ad}
+PROJECT=${PROJECT:-customer-learn-patch-asg-ad}
 echo "Project tag: $PROJECT"
 
 STATE=$(terraform state list 2>/dev/null || true)

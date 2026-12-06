@@ -155,6 +155,20 @@ resource "aws_iam_role_policy_attachment" "ssm_directory" {
   policy_arn = "arn:aws:iam::aws:policy/AmazonSSMDirectoryServiceAccess"
 }
 
+resource "aws_iam_role_policy" "windows_s3_read" {
+  count = length(var.windows_s3_read_buckets) > 0 ? 1 : 0
+  name  = "s3-getobject"
+  role  = aws_iam_role.ec2_ssm_ad.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid      = "ReadObjects"
+      Effect   = "Allow"
+      Action   = ["s3:GetObject"]
+      Resource = [for b in var.windows_s3_read_buckets : "arn:aws:s3:::${b}/*"]
+    }]
+  })
+}
 resource "aws_iam_instance_profile" "ec2_ssm_ad" {
   name = "customer-${var.project_tag}-ec2-ssm-ad-profile"
   role = aws_iam_role.ec2_ssm_ad.name
