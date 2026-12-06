@@ -110,6 +110,12 @@ variable "asg_max_size" {
   default     = 4
 }
 
+variable "windows_s3_read_buckets" {
+  description = "S3 bucket names the Windows ASG instance profile can s3:GetObject from. Empty = no S3 access."
+  type        = list(string)
+  default     = []
+}
+
 # ============================================================
 # Linux Ubuntu Standalone
 # ============================================================
