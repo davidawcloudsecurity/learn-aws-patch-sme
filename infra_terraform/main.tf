@@ -943,6 +943,109 @@ resource "aws_iam_role_policy" "lambda_asg_access" {
 }
 
 # ============================================================
+# IAM Role - Lambda for AWS-UpdateCloudFormationStack (LambdaAssumeRole)
+# Updates the CloudFormation stack that owns the Windows ASG (SR-poc)
+# ============================================================
+
+data "aws_caller_identity" "current" {}
+
+locals {
+  account_id = data.aws_caller_identity.current.account_id
+  # Instance profile the SR-poc launch template uses today, plus the one Terraform manages
+  cfn_passable_role_arns = distinct([
+    aws_iam_role.ec2_ssm_ad.arn,
+    "arn:aws:iam::${local.account_id}:role/${var.project_tag}-ec2-ssm-ad-role",
+  ])
+  cfn_instance_profile_arns = distinct([
+    aws_iam_instance_profile.ec2_ssm_ad.arn,
+    "arn:aws:iam::${local.account_id}:instance-profile/${var.project_tag}-ec2-ssm-ad-profile",
+  ])
+}
+
+resource "aws_iam_role" "cfn_update_lambda" {
+  name = "${var.asg_cfn_stack_name}-update-stack-lambda-role"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Action    = "sts:AssumeRole"
+      Effect    = "Allow"
+      Principal = { Service = "lambda.amazonaws.com" }
+    }]
+  })
+
+  tags = { Name = "${var.asg_cfn_stack_name}-update-stack-lambda-role" }
+}
+
+resource "aws_iam_role_policy_attachment" "cfn_update_lambda_basic" {
+  role       = aws_iam_role.cfn_update_lambda.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+}
+
+resource "aws_iam_role_policy" "cfn_update_lambda" {
+  name = "update-${var.asg_cfn_stack_name}"
+  role = aws_iam_role.cfn_update_lambda.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = concat(
+      [
+        {
+          Sid    = "UpdateStack"
+          Effect = "Allow"
+          Action = [
+            "cloudformation:UpdateStack",
+            "cloudformation:DescribeStacks",
+            "cloudformation:DescribeStackEvents",
+            "cloudformation:DescribeStackResources",
+          ]
+          Resource = "arn:aws:cloudformation:${var.region}:${local.account_id}:stack/${var.asg_cfn_stack_name}/*"
+        },
+        {
+          Sid    = "StackResources"
+          Effect = "Allow"
+          Action = [
+            "ec2:Describe*",
+            "ec2:CreateLaunchTemplateVersion",
+            "ec2:ModifyLaunchTemplate",
+            "ec2:CreateTags",
+            "ec2:AuthorizeSecurityGroupIngress",
+            "ec2:RevokeSecurityGroupIngress",
+            "ec2:AuthorizeSecurityGroupEgress",
+            "ec2:RevokeSecurityGroupEgress",
+            "autoscaling:Describe*",
+            "autoscaling:UpdateAutoScalingGroup",
+            "autoscaling:CreateOrUpdateTags",
+            "elasticloadbalancing:Describe*",
+          ]
+          Resource = "*"
+        },
+        {
+          Sid      = "PassInstanceRole"
+          Effect   = "Allow"
+          Action   = ["iam:PassRole"]
+          Resource = local.cfn_passable_role_arns
+        },
+        {
+          Sid      = "ReadInstanceProfile"
+          Effect   = "Allow"
+          Action   = ["iam:GetInstanceProfile"]
+          Resource = local.cfn_instance_profile_arns
+        },
+      ],
+      var.cfn_template_bucket == "" ? [] : [
+        {
+          Sid      = "ReadTemplate"
+          Effect   = "Allow"
+          Action   = ["s3:GetObject"]
+          Resource = "arn:aws:s3:::${var.cfn_template_bucket}/*"
+        },
+      ]
+    )
+  })
+}
+
+# ============================================================
 # IAM Role - Linux EC2 (SSM only, no AD)
 # ============================================================
 
@@ -1248,4 +1351,9 @@ output "linux_ubuntu_private_ip" {
 output "ubuntu_patch_baseline_id" {
   description = "SSM Patch Baseline ID (Ubuntu)"
   value       = one(aws_ssm_patch_baseline.ubuntu[*].id)
+}
+
+output "cfn_update_lambda_role_arn" {
+  description = "Use as LambdaAssumeRole for AWS-UpdateCloudFormationStack"
+  value       = aws_iam_role.cfn_update_lambda.arn
 }

@@ -132,5 +132,6 @@ delete_role                aws_iam_role.ec2_ssm_ad                   "${PROJECT}
 delete_role                'aws_iam_role.ec2_ssm_linux[0]'             "${PROJECT}-ec2-ssm-linux-role"
 delete_role                aws_iam_role.ssm_role                     "${PROJECT}-ssm-role"
 delete_role                aws_iam_role.asg_state_change_lambda      "customer-asg-state-change-lambda-role"
+delete_role                aws_iam_role.cfn_update_lambda            "SR-poc-update-stack-lambda-role"
 
 echo "Orphan cleanup finished"
