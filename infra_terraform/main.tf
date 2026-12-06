@@ -764,6 +764,13 @@ resource "aws_security_group" "alb" {
     cidr_blocks = [var.main_cidr_block]
     description = "HTTPS from VPC"
   }
+  ingress {
+    from_port       = 80
+    to_port         = 80
+    protocol        = "tcp"
+    prefix_list_ids = [data.aws_ec2_managed_prefix_list.cloudfront_origin.id]
+    description     = "HTTP from CloudFront"
+  }
 
   egress {
     from_port   = 0
@@ -835,6 +842,67 @@ resource "aws_lb_listener" "http" {
 resource "aws_autoscaling_attachment" "alb" {
   autoscaling_group_name = aws_autoscaling_group.windows.name
   lb_target_group_arn    = aws_lb_target_group.windows.arn
+}
+# ============================================================
+# CloudFront in front of the ALB
+# ============================================================
+# The ALB only listens on HTTP:80, so CloudFront talks to it over HTTP and
+# serves viewers over HTTPS with the default *.cloudfront.net certificate.
+# Caching is disabled and all cookies/headers/query strings are forwarded,
+# because the ASPX pages are dynamic and use ASP.NET session cookies.
+
+# AWS-managed list of CloudFront origin-facing IP ranges (used in the ALB SG)
+data "aws_ec2_managed_prefix_list" "cloudfront_origin" {
+  name = "com.amazonaws.global.cloudfront.origin-facing"
+}
+
+data "aws_cloudfront_cache_policy" "caching_disabled" {
+  name = "Managed-CachingDisabled"
+}
+
+data "aws_cloudfront_origin_request_policy" "all_viewer" {
+  name = "Managed-AllViewer"
+}
+
+resource "aws_cloudfront_distribution" "alb" {
+  enabled         = true
+  comment         = "${var.project_tag} - ALB origin"
+  price_class     = "PriceClass_100"
+  is_ipv6_enabled = true
+
+  origin {
+    origin_id   = "alb"
+    domain_name = aws_lb.main.dns_name
+
+    custom_origin_config {
+      http_port              = 80
+      https_port             = 443
+      origin_protocol_policy = "http-only"
+      origin_ssl_protocols   = ["TLSv1.2"]
+    }
+  }
+
+  default_cache_behavior {
+    target_origin_id         = "alb"
+    viewer_protocol_policy   = "redirect-to-https"
+    allowed_methods          = ["GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE"]
+    cached_methods           = ["GET", "HEAD"]
+    cache_policy_id          = data.aws_cloudfront_cache_policy.caching_disabled.id
+    origin_request_policy_id = data.aws_cloudfront_origin_request_policy.all_viewer.id
+    compress                 = true
+  }
+
+  restrictions {
+    geo_restriction {
+      restriction_type = "none"
+    }
+  }
+
+  viewer_certificate {
+    cloudfront_default_certificate = true
+  }
+
+  tags = { Name = "${var.project_tag}-cloudfront" }
 }
 
 # ============================================================
@@ -1356,4 +1424,9 @@ output "ubuntu_patch_baseline_id" {
 output "cfn_update_lambda_role_arn" {
   description = "Use as LambdaAssumeRole for AWS-UpdateCloudFormationStack"
   value       = aws_iam_role.cfn_update_lambda.arn
+}
+
+output "cloudfront_domain_name" {
+  description = "CloudFront URL for the ALB (https://<this>)"
+  value       = aws_cloudfront_distribution.alb.domain_name
 }
