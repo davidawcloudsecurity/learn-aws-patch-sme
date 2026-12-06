@@ -1,0 +1,462 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Imports the Windows ASG, its launch template and its security group that
+  Terraform created (main.tf). The ALB, listener, target group and ALB security
+  group stay in Terraform and are passed in as parameters. Every resource is Retain
+  so deleting the stack never deletes the real resources.
+
+Parameters:
+  ProjectTag:
+    Type: String
+    Default: learn-patch-asg-ad
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  VpcCidr:
+    Type: String
+    Default: 172.16.0.0/16
+  AlbSecurityGroupId:
+    Type: AWS::EC2::SecurityGroup::Id
+    Description: sg- of learn-patch-asg-ad-alb-sg (stays in Terraform)
+  TargetGroupArn:
+    Type: String
+    Description: ARN of learn-patch-asg-ad-tg (stays in Terraform)
+  PrivateSubnetIds:
+    Type: List<AWS::EC2::Subnet::Id>
+    Description: The 2 private subnets the ASG uses
+  AmiId:
+    Type: AWS::EC2::Image::Id
+    Description: ImageId currently in the launch template
+  InstanceType:
+    Type: String
+    Default: t3.medium
+  InstanceProfileName:
+    Type: String
+    Default: learn-patch-asg-ad-ec2-ssm-ad-profile
+  LaunchTemplateName:
+    Type: String
+    Description: Exact current name (Terraform name_prefix added a suffix), e.g. learn-patch-asg-ad-win-2025...
+  AsgMinSize:
+    Type: String
+    Default: "1"
+  AsgMaxSize:
+    Type: String
+    Default: "4"
+  AsgDesiredCapacity:
+    Type: String
+    Default: "2"
+
+Resources:
+  WindowsAsgSG:
+    Type: AWS::EC2::SecurityGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      GroupName: !Sub ${ProjectTag}-windows-asg-sg
+      GroupDescription: "Windows ASG instances: AD-joined, SSM patching"
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 3389, ToPort: 3389, CidrIp: !Ref VpcCidr, Description: RDP from VPC }
+        - { IpProtocol: tcp, FromPort: 5985, ToPort: 5986, CidrIp: !Ref VpcCidr, Description: WinRM }
+        - { IpProtocol: tcp, FromPort: 53, ToPort: 53, CidrIp: !Ref VpcCidr, Description: DNS TCP }
+        - { IpProtocol: udp, FromPort: 53, ToPort: 53, CidrIp: !Ref VpcCidr, Description: DNS UDP }
+        - { IpProtocol: tcp, FromPort: 88, ToPort: 88, CidrIp: !Ref VpcCidr, Description: Kerberos }
+        - { IpProtocol: tcp, FromPort: 389, ToPort: 389, CidrIp: !Ref VpcCidr, Description: LDAP }
+        - { IpProtocol: tcp, FromPort: 445, ToPort: 445, CidrIp: !Ref VpcCidr, Description: SMB }
+        - { IpProtocol: tcp, FromPort: 636, ToPort: 636, CidrIp: !Ref VpcCidr, Description: LDAPS }
+        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, SourceSecurityGroupId: !Ref AlbSecurityGroupId, Description: HTTP from ALB }
+      SecurityGroupEgress:
+        - { IpProtocol: "-1", CidrIp: 0.0.0.0/0 }
+      Tags:
+        - { Key: Name, Value: !Sub "${ProjectTag}-windows-asg-sg" }
+
+  LaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      LaunchTemplateName: !Ref LaunchTemplateName
+      TagSpecifications:
+        - ResourceType: launch-template
+          Tags:
+            - { Key: Name, Value: !Sub "${ProjectTag}-win-launch-template" }
+      LaunchTemplateData:
+        ImageId: !Ref AmiId
+        InstanceType: !Ref InstanceType
+        IamInstanceProfile:
+          Name: !Ref InstanceProfileName
+        SecurityGroupIds:
+          - !Ref WindowsAsgSG
+        MetadataOptions:
+          HttpEndpoint: enabled
+          HttpTokens: required
+          HttpPutResponseHopLimit: 2
+        TagSpecifications:
+          - ResourceType: instance
+            Tags:
+              - { Key: Name, Value: !Sub "${ProjectTag}-win-asg" }
+              - { Key: PatchGroup, Value: Windows-Production }
+              - { Key: OS, Value: Windows Server 2019 }
+              - { Key: ADJoin, Value: "true" }
+              - { Key: auto-delete, Value: "no" }
+          - ResourceType: volume
+            Tags:
+              - { Key: Name, Value: !Sub "${ProjectTag}-win-vol" }
+        # Copied verbatim from main.tf aws_launch_template.windows user_data
+        UserData:
+          Fn::Base64: |
+            <powershell>
+            Install-WindowsFeature -Name Web-Server -IncludeManagementTools
+            Install-WindowsFeature -Name Web-Asp-Net45
+            Import-Module WebAdministration
+
+            # ============================================================
+            # Shared helper - written inline into each page
+            # ============================================================
+
+            # ============================================================
+            # default.aspx - just redirects to /login.aspx
+            # ============================================================
+            $defaultContent = @"
+            <%@ Page Language="C#" %>
+            <script runat="server">
+            protected void Page_Load(object sender, EventArgs e)
+            {
+                Response.Redirect("/login.aspx", false);
+                Context.ApplicationInstance.CompleteRequest();
+            }
+            </script>
+            "@
+            Set-Content -Path "C:\inetpub\wwwroot\default.aspx" -Value $defaultContent -Encoding UTF8
+
+            # ============================================================
+            # login.aspx - login form only, redirects to /dashboard.aspx
+            # ============================================================
+            $loginContent = @"
+            <%@ Page Language="C#" %>
+            <%@ Import Namespace="System.Net" %>
+            <!DOCTYPE html>
+            <script runat="server">
+            protected string GetInstanceId()
+            {
+                try
+                {
+                    using (var client = new WebClient())
+                    {
+                        client.Headers.Add("X-aws-ec2-metadata-token-ttl-seconds", "21600");
+                        string token = client.UploadString("http://169.254.169.254/latest/api/token", "PUT", "");
+                        client.Headers.Add("X-aws-ec2-metadata-token", token);
+                        return client.DownloadString("http://169.254.169.254/latest/meta-data/instance-id");
+                    }
+                }
+                catch { return "N/A"; }
+            }
+
+            protected void Page_Load(object sender, EventArgs e)
+            {
+                // Already logged in - go straight to dashboard
+                if (Session["user"] != null)
+                {
+                    Response.Redirect("/dashboard.aspx", false);
+                    Context.ApplicationInstance.CompleteRequest(); return;
+                }
+
+                // Handle login POST
+                if (Request.Form["action"] == "login")
+                {
+                    Session["user"]      = Request.Form["username"];
+                    Session["loginTime"] = DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss UTC");
+                    Session["loginHost"] = Environment.MachineName;
+                    Session["count"]     = 0;
+                    Response.Redirect("/dashboard.aspx", false);
+                    Context.ApplicationInstance.CompleteRequest(); return;
+                }
+            }
+            </script>
+            <html>
+            <head>
+              <title>Login - ASG Session Demo</title>
+              <style>
+                * { margin: 0; padding: 0; box-sizing: border-box; }
+                body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: linear-gradient(135deg, #1e3a5f 0%, #0f2027 100%); min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px; }
+                .top-bar { background: #222; color: #fff; padding: 10px 20px; position: fixed; top: 0; left: 0; width: 100%; z-index: 999; font-size: 0.85em; text-align: center; }
+                .top-bar span { color: #4ade80; font-weight: 600; }
+                .card { background: #fff; border-radius: 16px; box-shadow: 0 20px 60px rgba(0,0,0,0.3); padding: 40px; max-width: 480px; width: 100%; margin-top: 50px; }
+                .header { text-align: center; margin-bottom: 24px; }
+                .header h1 { font-size: 1.5em; color: #1e3a5f; margin-bottom: 6px; }
+                .header p { color: #6b7280; font-size: 0.85em; }
+                .alert { border-radius: 10px; padding: 14px 18px; margin: 12px 0; font-size: 0.85em; }
+                .alert-blue { background: #dbeafe; border: 1px solid #93c5fd; color: #1e40af; }
+                .login-form { text-align: center; padding: 20px 0; }
+                .login-form input[type="text"] { padding: 12px 20px; border: 2px solid #e2e8f0; border-radius: 8px; font-size: 1em; width: 80%; margin-bottom: 12px; display: block; margin-left: auto; margin-right: auto; }
+                .login-form input[type="text"]:focus { outline: none; border-color: #3b82f6; }
+                .btn { background: linear-gradient(135deg, #3b82f6, #1d4ed8); color: #fff; border: none; padding: 12px 28px; border-radius: 8px; font-size: 0.95em; cursor: pointer; font-weight: 600; width: 80%; }
+                .btn:hover { opacity: 0.9; }
+                .footer { text-align: center; margin-top: 20px; padding-top: 16px; border-top: 1px solid #e2e8f0; }
+                .footer p { color: #94a3b8; font-size: 0.75em; line-height: 1.6; }
+              </style>
+            </head>
+            <body>
+              <div class="top-bar">
+                Running on: <span><% Response.Write(Environment.MachineName); %></span>
+                &nbsp;|&nbsp; Instance: <span><% Response.Write(GetInstanceId()); %></span>
+              </div>
+
+              <div class="card">
+                <div class="header">
+                  <h1>ASG Session Demo</h1>
+                  <p>Login to see how InProc sessions break during Instance Refresh</p>
+                </div>
+
+                <div class="alert alert-blue">
+                  <strong>Demo:</strong> Login below, then trigger an ASG Instance Refresh.
+                  Your session will be lost when this instance is replaced.
+                </div>
+
+                <form method="post" class="login-form">
+                  <input type="hidden" name="action" value="login" />
+                  <input type="text" name="username" placeholder="Enter your name" required />
+                  <button type="submit" class="btn">Login</button>
+                </form>
+
+                <div class="footer">
+                  <p>Session Mode: <strong>InProc (Server Memory)</strong><br/>
+                  Sticky sessions: enabled - pins you to this instance<br/>
+                  Instance Refresh will terminate this instance and break your session</p>
+                </div>
+              </div>
+            </body>
+            </html>
+            "@
+            Set-Content -Path "C:\inetpub\wwwroot\login.aspx" -Value $loginContent -Encoding UTF8
+
+            # ============================================================
+            # dashboard.aspx - logged in view, logout redirects to /login.aspx
+            # ============================================================
+            $dashboardContent = @"
+            <%@ Page Language="C#" %>
+            <%@ Import Namespace="System.Net" %>
+            <!DOCTYPE html>
+            <script runat="server">
+            protected string GetInstanceId()
+            {
+                try
+                {
+                    using (var client = new WebClient())
+                    {
+                        client.Headers.Add("X-aws-ec2-metadata-token-ttl-seconds", "21600");
+                        string token = client.UploadString("http://169.254.169.254/latest/api/token", "PUT", "");
+                        client.Headers.Add("X-aws-ec2-metadata-token", token);
+                        return client.DownloadString("http://169.254.169.254/latest/meta-data/instance-id");
+                    }
+                }
+                catch { return "N/A"; }
+            }
+
+            protected void Page_Load(object sender, EventArgs e)
+            {
+                // Not logged in - send to login page
+                if (Session["user"] == null)
+                {
+                    Response.Redirect("/login.aspx", false);
+                    Context.ApplicationInstance.CompleteRequest(); return;
+                }
+
+                // Handle logout POST
+                if (Request.Form["action"] == "logout")
+                {
+                    Session.Abandon();
+                    Response.Redirect("/login.aspx", false);
+                    Context.ApplicationInstance.CompleteRequest(); return;
+                }
+
+                // Increment page view counter on every GET
+                Session["count"] = (int)Session["count"] + 1;
+            }
+            </script>
+            <html>
+            <head>
+              <title>Dashboard - ASG Session Demo</title>
+              <style>
+                * { margin: 0; padding: 0; box-sizing: border-box; }
+                body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: linear-gradient(135deg, #1e3a5f 0%, #0f2027 100%); min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px; }
+                .top-bar { background: #222; color: #fff; padding: 10px 20px; position: fixed; top: 0; left: 0; width: 100%; z-index: 999; font-size: 0.85em; text-align: center; }
+                .top-bar span { color: #4ade80; font-weight: 600; }
+                .card { background: #fff; border-radius: 16px; box-shadow: 0 20px 60px rgba(0,0,0,0.3); padding: 40px; max-width: 600px; width: 100%; margin-top: 50px; }
+                .header { text-align: center; margin-bottom: 24px; }
+                .header h1 { font-size: 1.5em; color: #1e3a5f; margin-bottom: 6px; }
+                .header p { color: #6b7280; font-size: 0.85em; }
+                .alert { border-radius: 10px; padding: 14px 18px; margin: 12px 0; font-size: 0.85em; }
+                .alert-green { background: #dcfce7; border: 1px solid #86efac; color: #166534; }
+                .alert-red { background: #fee2e2; border: 1px solid #fca5a5; color: #991b1b; }
+                .alert-blue { background: #dbeafe; border: 1px solid #93c5fd; color: #1e40af; }
+                .info-grid { display: grid; gap: 10px; margin: 20px 0; }
+                .info-item { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px 18px; display: flex; justify-content: space-between; align-items: center; }
+                .info-item .label { font-size: 0.8em; color: #64748b; font-weight: 500; text-transform: uppercase; letter-spacing: 0.5px; }
+                .info-item .value { font-family: monospace; font-size: 0.85em; color: #1e293b; font-weight: 600; }
+                .counter-item { background: linear-gradient(135deg, #3b82f6, #1d4ed8); border: none; }
+                .counter-item .label { color: rgba(255,255,255,0.8); }
+                .counter-item .value { color: #fff; font-size: 1.3em; }
+                .section-title { font-size: 0.75em; color: #94a3b8; text-transform: uppercase; letter-spacing: 1px; margin: 16px 0 8px; font-weight: 600; }
+                .btn { background: linear-gradient(135deg, #ef4444, #b91c1c); color: #fff; border: none; padding: 12px 28px; border-radius: 8px; font-size: 0.95em; cursor: pointer; font-weight: 600; }
+                .btn:hover { opacity: 0.9; }
+                .badge { display: inline-block; font-size: 0.7em; padding: 3px 10px; border-radius: 20px; font-weight: 600; }
+                .badge-green { background: #dcfce7; color: #166534; }
+                .badge-yellow { background: #fef3c7; color: #92400e; }
+                .footer { text-align: center; margin-top: 20px; padding-top: 16px; border-top: 1px solid #e2e8f0; }
+                .footer p { color: #94a3b8; font-size: 0.75em; line-height: 1.6; }
+              </style>
+            </head>
+            <body>
+              <div class="top-bar">
+                Running on: <span><% Response.Write(Environment.MachineName); %></span>
+                &nbsp;|&nbsp; Instance: <span><% Response.Write(GetInstanceId()); %></span>
+              </div>
+
+              <div class="card">
+                <div class="header">
+                  <h1>Dashboard</h1>
+                  <p>ASG Instance Refresh & Session Demo</p>
+                </div>
+
+                <div class="alert alert-green">
+                  Welcome back, <strong><% Response.Write(Session["user"]); %></strong>
+                  <span class="badge badge-green">SESSION ACTIVE</span>
+                </div>
+
+                <div class="section-title">Current Server</div>
+                <div class="info-grid">
+                  <div class="info-item">
+                    <span class="label">Hostname</span>
+                    <span class="value"><% Response.Write(Environment.MachineName); %></span>
+                  </div>
+                  <div class="info-item">
+                    <span class="label">Instance ID</span>
+                    <span class="value"><% Response.Write(GetInstanceId()); %></span>
+                  </div>
+                </div>
+
+                <div class="section-title">Session State (InProc - Server Memory)</div>
+                <div class="info-grid">
+                  <div class="info-item">
+                    <span class="label">Session ID</span>
+                    <span class="value"><% Response.Write(Session.SessionID.Substring(0, 16) + "..."); %></span>
+                  </div>
+                  <div class="info-item">
+                    <span class="label">Logged in at</span>
+                    <span class="value"><% Response.Write(Session["loginTime"]); %></span>
+                  </div>
+                  <div class="info-item">
+                    <span class="label">Original Host</span>
+                    <span class="value"><% Response.Write(Session["loginHost"]); %></span>
+                  </div>
+                  <div class="info-item counter-item">
+                    <span class="label">Page Views This Session</span>
+                    <span class="value"><% Response.Write(Session["count"]); %></span>
+                  </div>
+                </div>
+
+                <% if ((string)Session["loginHost"] != Environment.MachineName) { %>
+                  <div class="alert alert-red">
+                    <strong>SESSION MISMATCH!</strong> You logged in on
+                    <strong><% Response.Write(Session["loginHost"]); %></strong> but are now on
+                    <strong><% Response.Write(Environment.MachineName); %></strong>.
+                    Your original instance was terminated during Instance Refresh!
+                  </div>
+                <% } else { %>
+                  <div class="alert alert-blue">
+                    Still on the same host. Trigger an Instance Refresh to see session loss.
+                  </div>
+                <% } %>
+
+                <div style="text-align:center; margin-top:16px;">
+                  <form method="post">
+                    <input type="hidden" name="action" value="logout" />
+                    <button type="submit" class="btn">Logout</button>
+                  </form>
+                </div>
+
+                <div class="footer">
+                  <p>
+                    <strong>What this demo proves:</strong><br/>
+                    1. Sysprep gives each ASG instance a unique hostname<br/>
+                    2. InProc sessions are lost when the instance is terminated<br/>
+                    3. Sticky sessions only work while the server is alive<br/>
+                    4. Solution: Use Redis/DynamoDB for session state, or JWT tokens
+                  </p>
+                  <p style="margin-top:8px;">
+                    Session Mode: <span class="badge badge-yellow">InProc (Server Memory)</span>
+                  </p>
+                </div>
+              </div>
+            </body>
+            </html>
+            "@
+            Set-Content -Path "C:\inetpub\wwwroot\dashboard.aspx" -Value $dashboardContent -Encoding UTF8
+
+            # Remove default IIS pages
+            Remove-Item -Path "C:\inetpub\wwwroot\iisstart.htm" -ErrorAction SilentlyContinue
+            Remove-Item -Path "C:\inetpub\wwwroot\iisstart.png" -ErrorAction SilentlyContinue
+
+            # Install URL Rewrite module (required for IIS URL rewriting)
+            $urlRewriteMsi = "C:\urlrewrite2.msi"
+            Invoke-WebRequest -Uri "https://download.microsoft.com/download/1/2/8/128E2E22-C1B9-44A4-BE2A-5859ED1D4592/rewrite_amd64_en-US.msi" -OutFile $urlRewriteMsi
+            Start-Process msiexec.exe -ArgumentList "/i $urlRewriteMsi /quiet /norestart" -Wait
+
+            # Create web.config with URL rewrite rules
+            $webConfig = @"
+            <?xml version="1.0" encoding="UTF-8"?>
+            <configuration>
+              <system.webServer>
+                <rewrite>
+                  <rules>
+                    <rule name="login to login.aspx" stopProcessing="true">
+                      <match url="^login$" />
+                      <action type="Rewrite" url="/login.aspx" />
+                    </rule>
+                    <rule name="dashboard to dashboard.aspx" stopProcessing="true">
+                      <match url="^dashboard$" />
+                      <action type="Rewrite" url="/dashboard.aspx" />
+                    </rule>
+                  </rules>
+                </rewrite>
+              </system.webServer>
+            </configuration>
+            "@
+            Set-Content -Path "C:\inetpub\wwwroot\web.config" -Value $webConfig -Encoding UTF8
+
+            # login.aspx - after successful login, redirect to /dashboard
+            (Get-Content "C:\inetpub\wwwroot\login.aspx") -replace 'Redirect\("/dashboard\.aspx"', 'Redirect("/dashboard"' | Set-Content "C:\inetpub\wwwroot\login.aspx"
+
+            # login.aspx - if already logged in, redirect to /dashboard
+            (Get-Content "C:\inetpub\wwwroot\login.aspx") -replace 'Redirect\("/dashboard\.aspx"', 'Redirect("/dashboard"' | Set-Content "C:\inetpub\wwwroot\login.aspx"
+
+            # dashboard.aspx - if not logged in, redirect to /login
+            (Get-Content "C:\inetpub\wwwroot\dashboard.aspx") -replace 'Redirect\("/login\.aspx"', 'Redirect("/login"' | Set-Content "C:\inetpub\wwwroot\dashboard.aspx"
+
+            # dashboard.aspx - after logout, redirect to /login
+            (Get-Content "C:\inetpub\wwwroot\dashboard.aspx") -replace 'Redirect\("/login\.aspx"', 'Redirect("/login"' | Set-Content "C:\inetpub\wwwroot\dashboard.aspx"
+            iisreset /restart
+            </powershell>
+
+  WindowsASG:
+    Type: AWS::AutoScaling::AutoScalingGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      AutoScalingGroupName: !Sub ${ProjectTag}-windows-asg
+      MinSize: !Ref AsgMinSize
+      MaxSize: !Ref AsgMaxSize
+      DesiredCapacity: !Ref AsgDesiredCapacity
+      VPCZoneIdentifier: !Ref PrivateSubnetIds
+      HealthCheckType: EC2
+      LaunchTemplate:
+        LaunchTemplateId: !Ref LaunchTemplate
+        # CloudFormation does not accept "$Latest"
+        Version: !GetAtt LaunchTemplate.LatestVersionNumber
+      # Replaces Terraform's aws_autoscaling_attachment
+      TargetGroupARNs:
+        - !Ref TargetGroupArn
+      Tags:
+        - { Key: Name, Value: !Sub "${ProjectTag}-win-asg", PropagateAtLaunch: true }
+        - { Key: PatchGroup, Value: Windows-Production, PropagateAtLaunch: true }
+        - { Key: auto-delete, Value: "no", PropagateAtLaunch: true }
