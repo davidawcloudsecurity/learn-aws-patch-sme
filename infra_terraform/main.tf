@@ -906,6 +906,24 @@ resource "aws_cloudfront_distribution" "alb" {
 }
 
 # ============================================================
+# VPC Block Public Access exclusion for the ALB subnets
+# ============================================================
+# The account has VPC Block Public Access set to "block-ingress" in this
+# Region, which drops all inbound traffic through the internet gateway,
+# including CloudFront -> internet-facing ALB. These exclusions re-allow
+# internet traffic only for the public subnets that hold the ALB. The ALB
+# security group still limits inbound to the CloudFront origin-facing
+# prefix list. Private subnets (Windows ASG, AD) stay blocked.
+
+resource "aws_vpc_block_public_access_exclusion" "alb_public" {
+  count                           = length(aws_subnet.public)
+  subnet_id                       = aws_subnet.public[count.index].id
+  internet_gateway_exclusion_mode = "allow-bidirectional"
+
+  tags = { Name = "${var.project_tag}-bpa-exclusion-${aws_subnet.public[count.index].availability_zone}" }
+}
+
+# ============================================================
 # Ubuntu 22.04 AMI (latest)
 # ============================================================
 
